@@ -1,32 +1,36 @@
 #!/usr/bin/env python3
 """Negative/restored controls for the fail-safe Godot runner."""
 
-import contextlib
-import io
 import os
 import pathlib
+import subprocess
 import sys
+import tempfile
 import unittest
 
-import importlib.util
-spec = importlib.util.spec_from_file_location("shared_godot_assertions", pathlib.Path(os.environ["TOOLS_ROOT"]) / "helpers/godot-test.py")
-native = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(native)
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests/runner_fixtures"
 
-def run(argv, sentinel, timeout_seconds=30):
-    try:
-        native.run_command(argv, sentinel, timeout_seconds, environment=os.environ.copy())
-    except (ValueError, OSError):
-        return 1
-    return 0
+
+def run(engine, fixture, sentinel, timeout=2):
+    result = subprocess.run(
+        ["akros", "godot", "test", "--project", ROOT, "--script", fixture,
+         "--sentinel", sentinel, "--timeout", str(max(1, int(timeout)))],
+        cwd=ROOT, env=os.environ | {"GODOT_BIN": str(engine)},
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout + 10,
+    )
+    return result.returncode
 
 
 class RunnerUnitControls(unittest.TestCase):
     sentinel = "PASS gd-gesture control assertions=1"
 
     def execute(self, source: str, timeout: float = 2.0) -> int:
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            return run([sys.executable, "-c", source], self.sentinel, timeout)
+        with tempfile.TemporaryDirectory() as scratch:
+            engine = pathlib.Path(scratch) / "godot-control"
+            engine.write_text(f"#!{sys.executable}\n{source}\n")
+            engine.chmod(0o700)
+            return run(engine, FIXTURES / "success.gd", self.sentinel, timeout)
 
     def test_restored_success_and_reachable_assertion(self) -> None:
         self.assertEqual(self.execute(f"print({self.sentinel!r})"), 0)
@@ -41,11 +45,10 @@ class RunnerUnitControls(unittest.TestCase):
         self.assertNotEqual(self.execute("raise SyntaxError('control')"), 0)
 
     def test_timeout_fails(self) -> None:
-        self.assertNotEqual(self.execute("import time; time.sleep(2)", 0.01), 0)
+        self.assertNotEqual(self.execute("import time; time.sleep(8)", 1), 0)
 
     def test_missing_command_fails(self) -> None:
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            self.assertNotEqual(run(["/definitely/missing/gd-gesture-test"], self.sentinel), 0)
+        self.assertNotEqual(run("/definitely/missing/gd-gesture-test", FIXTURES / "success.gd", self.sentinel), 0)
 
     def test_missing_and_duplicate_sentinels_fail(self) -> None:
         self.assertNotEqual(self.execute("print('ordinary output')"), 0)
@@ -61,9 +64,7 @@ class GodotProcessControls(unittest.TestCase):
 
     def execute(self, fixture: str, timeout: float = 5.0) -> int:
         sentinel = "PASS gd-gesture runner_success assertions=1"
-        argv = [self.godot, "--headless", "--path", str(self.root), "--script", str(self.fixtures / fixture)]
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            return run(argv, sentinel, timeout)
+        return run(self.godot, self.fixtures / fixture, sentinel, timeout)
 
     def test_restored_godot_fixture_passes(self) -> None:
         self.assertEqual(self.execute("success.gd"), 0)

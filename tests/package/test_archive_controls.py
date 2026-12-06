@@ -1,47 +1,46 @@
 #!/usr/bin/env python3
 """Negative controls for release archive validation."""
 
-import contextlib
-import io
+import hashlib
 import pathlib
 import stat
+import subprocess
 import tempfile
 import unittest
 import zipfile
 
-import importlib.util
-import os
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("shared_addon_package", pathlib.Path(os.environ["TOOLS_ROOT"]) / "helpers/addon-package.py")
-package = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(package)
 MANIFEST = ROOT / "package.files"
+SOURCES = {
+    name: (ROOT / "addon" / name).read_bytes()
+    for name in MANIFEST.read_text().splitlines() if name
+}
 
 
 class PackageControls(unittest.TestCase):
     def verify(self, members: dict[str, bytes | tuple[bytes, int]]) -> int:
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
-            archive = root / "control.zip"
+            archive = root / "@aviorstudio_gd-gesture.zip"
             with zipfile.ZipFile(archive, "w") as output:
-                for name, value in members.items():
+                for name, value in sorted(members.items()):
                     data, mode = value if isinstance(value, tuple) else (value, stat.S_IFREG | 0o644)
                     info = zipfile.ZipInfo(name)
                     info.external_attr = mode << 16
                     output.writestr(info, data)
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                try:
-                    package.verify(archive, MANIFEST)
-                    return 0
-                except (ValueError, OSError):
-                    return 1
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            (root / "checksums.txt").write_text(f"{digest}  {archive.name}\n")
+            return subprocess.run(
+                ["akros", "package", "--verify-addon", archive, "--script-uids", "false"],
+                cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            ).returncode
 
     def test_restored_complete_archive_passes(self) -> None:
-        self.assertEqual(self.verify({name: b"x" for name in package.manifest_files(MANIFEST)}), 0)
+        self.assertEqual(self.verify(dict(SOURCES)), 0)
 
     def test_missing_and_unexpected_members_fail(self) -> None:
         self.assertNotEqual(self.verify({"plugin.cfg": b"x"}), 0)
-        members = {name: b"x" for name in package.manifest_files(MANIFEST)}
+        members = dict(SOURCES)
         members["tests/not-for-release.gd"] = b"x"
         self.assertNotEqual(self.verify(members), 0)
 
