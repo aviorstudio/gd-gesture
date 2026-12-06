@@ -3,21 +3,14 @@
 
 import copy
 import hashlib
-import os
-import re
-import sys
-import tomllib
 from pathlib import Path
 import unittest
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(Path(os.environ['COOKBOOK_ROOT']) / 'cookbook'))
-from mise_entrypoint import read as read_entrypoint
-REVISION = "6677226d9353df1d410f3e7f5075e13b3b7d5308"
-SOURCE_REVISION = "3a46007e296e60e15a4ad47727ad33046e52e6ea"
-DIGESTS = {"publish": "9b9de814668665eb77e34afab9929e9585b1f0047f9c31a8b05706447d27bd10"}
+REVISION = "8ba1115d581b1cd154aa1c7ad8c8e22cd3b2910e"
+DIGESTS = {"publish": "cbd1fd42550de79c2aa0ce2889ad914a4eb7539c953e4da154bd7067f5d2e0f9"}
 
 
 def contracts():
@@ -27,7 +20,7 @@ def contracts():
         data = path.read_bytes()
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError(f"immutable metadata changed: {path}")
-        result[f"aviorstudio/gdam-actions/{action}@{SOURCE_REVISION}"] = yaml.safe_load(data)["inputs"]
+        result[f"aviorstudio/gdam-actions/{action}@{REVISION}"] = yaml.safe_load(data)["inputs"]
     return result
 
 
@@ -50,7 +43,7 @@ def validate(document):
                 name for name, spec in metadata[reference].items()
                 if spec.get("required") and "default" not in spec and name not in supplied
             }
-            if supplied.get("api-key") != "${{ secrets.gdam-key }}":
+            if supplied.get("api-key") != "${{ secrets.GDAM_API_KEY }}":
                 raise ValueError("missing required inputs: api-key")
             if missing:
                 raise ValueError(f"{reference}: missing required inputs {sorted(missing)}")
@@ -60,29 +53,26 @@ def validate(document):
 
 class ActionInputControls(unittest.TestCase):
     def setUp(self):
-        authority = yaml.safe_load((Path(os.environ["COOKBOOK_ROOT"]) / ".github/workflows/release-addon-api-key.yml").read_text())
-        policy = tomllib.loads((ROOT / "cookbook.toml").read_text())["publication"]
-        environment_guard = "needs.plan.outputs.environment != ''" if policy.get("environment") else "needs.plan.outputs.environment == ''"
-        selected = {name: job for name, job in authority["jobs"].items()
-                    if environment_guard in job.get("if", "")
-                    and job.get("permissions", {}).get("id-token") != "write"}
-        self.assertEqual(len(selected), 1, "the configured API-key publication branch must have one trusted authority")
-        self.workflow = {"jobs": selected}
+        self.workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
 
     def step(self, document, action):
         return next(
             step for job in document["jobs"].values() for step in job.get("steps", [])
-            if step.get("uses") == f"aviorstudio/gdam-actions/{action}@{SOURCE_REVISION}"
+            if step.get("uses") == f"aviorstudio/gdam-actions/{action}@{REVISION}"
         )
 
     def test_caller_uses_the_same_pinned_release_authority(self):
-        caller = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
-        revision = read_entrypoint(ROOT)['revision']
-        release = caller["jobs"]["release"]
-        self.assertEqual(release["uses"], f"nicodes/cookbook/.github/workflows/release-addon-api-key.yml@{revision}")
-        self.assertEqual(release["with"]["cookbook-ref"], revision)
-        self.assertEqual(release["secrets"]["gdam-key"], "${{ secrets.GDAM_API_KEY }}")
+        release = self.workflow["jobs"]["publish"]
+        registry = self.workflow["jobs"]["registry"]
+        self.assertEqual(release["environment"], "release")
+        self.assertEqual(registry["environment"], "release")
         self.assertEqual(release["permissions"]["contents"], "write")
+        self.assertEqual(registry["permissions"], {"contents": "read"})
+        self.assertIn("publish", registry["needs"])
+        supplied = self.step(self.workflow, "publish")["with"]
+        self.assertEqual(supplied["asset"], "${{ needs.publish.outputs.asset }}")
+        self.assertEqual(supplied["expected-sha256"], "${{ needs.publish.outputs.sha256 }}")
+        self.assertEqual(supplied["expected-commit"], "${{ needs.publish.outputs.commit }}")
 
     def test_actual_release_workflow(self):
         validate(self.workflow)

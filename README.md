@@ -1,4 +1,4 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: e8de7fa19bbdee15ac0d65519bd885cb1472d587ee4dd6b48a076fa8f0d56e2f -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: d45e3e7708278d29df956fc81ab019a644927c665d15c5c54b4c6b5a4f9fa612 -->
 
 # gd-gesture
 
@@ -81,7 +81,7 @@ See `LICENSE`.
 
 ## Contributor checks
 
-Install [mise](https://mise.jdx.dev/), then use the pinned cookbook entrypoint:
+Install Mise, then run the declared tasks. [Mise installation](https://mise.jdx.dev/)
 
 ```sh
 mise run setup
@@ -89,6 +89,6 @@ mise run build
 mise run test
 ```
 
-`mise.toml` pins SDK versions and reviewed engine/template checksums. `cookbook.toml` declares native package inputs, fixture exports and test groups; the generated `mise.toml` task block loads the exact shared cookbook revision. `mise run build` packages and validates the closed addon payload and exports its installed Web fixture. Tests use those existing artifacts and never build or install dependencies.
+Setup installs the locked Godot editor, Web export templates, and Python contract dependencies. Build creates and verifies the closed add-on ZIP and exports the installed Web fixture. Tests check native assertions, package and release controls, and installed lifecycle and autoload ownership against that build.
 
-Use `mise run test:lint`, `mise run test:unit`, `mise run test:integration` and `mise run test:security` for individual groups. The unit suite retains the native assertion reach and failure controls; integration covers installed editor lifecycle and consumer autoload ownership. `mise run fmt` formats native GDScript, `mise run clean` removes declared generated outputs, and `mise run help` describes the supported commands. Build and test receipts remain in `.artifacts/verification`.
+Use `mise run test:lint`, `mise run test:unit`, `mise run test:integration`, or `mise run test:security` for a focused check. `mise run fmt` formats GDScript. `mise run clean` removes declared generated outputs. `mise run help` lists the available commands.

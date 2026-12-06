@@ -7,10 +7,10 @@ archive=${1:-$root/dist/@aviorstudio_gd-gesture.zip}
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/addons/@aviorstudio_gd-gesture" "$fixture/addons/lifecycle_controller" "$fixture/lifecycle"
-python3 "$TOOLS_ROOT/helpers/addon-package.py" verify --archive "$archive" --source "$root/addon" --manifest "$root/package.files"
+(cd "$root" && akros package --verify-addon "$archive")
 mkdir -p "$fixture/addons/@aviorstudio_gd-gesture"
 unzip -q "$archive" -d "$fixture/addons/@aviorstudio_gd-gesture"
-python3 "$TOOLS_ROOT/helpers/addon-package.py" verify --archive "$archive" --manifest "$root/package.files" --installed "$fixture/addons/@aviorstudio_gd-gesture"
+(cd "$root" && akros package --verify-addon "$archive" --installed "$fixture/addons/@aviorstudio_gd-gesture")
 cp "$root/tests/lifecycle/smoke.gd" "$fixture/lifecycle/"
 cp "$root/tests/lifecycle/controller/"* "$fixture/addons/lifecycle_controller/"
 cat > "$fixture/project.godot" <<'EOF'
@@ -26,7 +26,22 @@ EOF
 
 run_test() {
   local sentinel=$1; shift
-  python3 "$TOOLS_ROOT/helpers/godot-test.py" --sentinel "$sentinel" --timeout 30 --command "$@"
+  local log="$fixture/command.log"
+  if ! XDG_DATA_HOME="$fixture/data" XDG_CONFIG_HOME="$fixture/config" \
+      timeout --kill-after=3s 30s "$@" >"$log" 2>&1; then
+    cat "$log" >&2
+    return 1
+  fi
+  cat "$log"
+  python3 - "$log" "$sentinel" <<'PYTHON'
+import re
+import sys
+from pathlib import Path
+
+output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", Path(sys.argv[1]).read_text())
+assert not re.search(r"(?m)(?:^|\s)(?:SCRIPT ERROR:|ERROR:|FAIL:)", output), "Unexpected native error"
+assert output.splitlines().count(sys.argv[2]) == 1, "The lifecycle assertion did not run exactly once"
+PYTHON
 }
 
 GD_GESTURE_PLUGIN_ENABLED=true run_test \
@@ -57,10 +72,8 @@ PY
 consumer=$(mktemp -d)
 trap 'rm -rf "$fixture" "$consumer"' EXIT
 mkdir -p "$consumer/addons/@aviorstudio_gd-gesture" "$consumer/addons/lifecycle_controller"
-python3 "$TOOLS_ROOT/helpers/addon-package.py" verify --archive "$archive" --source "$root/addon" --manifest "$root/package.files"
-mkdir -p "$consumer/addons/@aviorstudio_gd-gesture"
 unzip -q "$archive" -d "$consumer/addons/@aviorstudio_gd-gesture"
-python3 "$TOOLS_ROOT/helpers/addon-package.py" verify --archive "$archive" --manifest "$root/package.files" --installed "$consumer/addons/@aviorstudio_gd-gesture"
+(cd "$root" && akros package --verify-addon "$archive" --installed "$consumer/addons/@aviorstudio_gd-gesture")
 cp "$root/tests/lifecycle/controller/"* "$consumer/addons/lifecycle_controller/"
 cat > "$consumer/consumer.gd" <<'EOF'
 extends Node
